@@ -33,7 +33,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy only the fat jar and configs from builder
 COPY --from=builder /workspace/build/libs/*.jar /app/dataplane.jar
-COPY --from=builder /workspace/config.properties /app/config.properties
 
 # Run the jar with config + logging
-CMD ["java", "-Dedc.fs.config=/app/config.properties", "-Dorg.slf4j.simpleLogger.defaultLogLevel=debug", "-jar", "/app/dataplane.jar"]
+CMD ["java", "-jar", "/app/dataplane.jar"]

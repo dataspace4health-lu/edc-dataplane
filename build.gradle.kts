@@ -41,8 +41,6 @@ dependencies {
     implementation(libs.edc.web.spi)
     implementation(libs.edc.http)
 
-    implementation(libs.edc.configuration.filesystem)
-
 }
 
 application {
