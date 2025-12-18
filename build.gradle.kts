@@ -41,6 +41,7 @@ dependencies {
     implementation(libs.edc.web.spi)
     implementation(libs.edc.http)
 
+    implementation(libs.edc.vault.hashicorp)
 }
 
 application {
