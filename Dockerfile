@@ -26,9 +26,19 @@ RUN ./gradlew shadowJar --no-daemon -x test
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 
-# Install helper tools if needed
+# Install helper tools and upgrade GnuPG packages for CVE-2025-68973
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl jq \
+ && apt-get upgrade -y \
+    dirmngr \
+    gnupg \
+    gnupg-utils \
+    gpg \
+    gpg-agent \
+    gpgconf \
+    gpgsm \
+    gpgv \
+    keyboxd \
  && rm -rf /var/lib/apt/lists/*
 
 # Copy only the fat jar and configs from builder

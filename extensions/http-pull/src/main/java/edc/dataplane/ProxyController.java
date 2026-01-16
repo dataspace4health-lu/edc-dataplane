@@ -65,7 +65,12 @@ public class ProxyController {
                     .header(CONTENT_TYPE, response.headers().firstValue(CONTENT_TYPE).orElse(APPLICATION_OCTET_STREAM))
                     .entity(response.body())
                     .build();
-        } catch (IOException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Response.status(Response.Status.BAD_GATEWAY)
+                    .entity("{\"error\": \"Failed to contact backend service\"}")
+                    .build();
+        } catch (IOException e) {
             return Response.status(Response.Status.BAD_GATEWAY)
                     .entity("{\"error\": \"Failed to contact backend service\"}")
                     .build();

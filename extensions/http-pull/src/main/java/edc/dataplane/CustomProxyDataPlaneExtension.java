@@ -13,12 +13,11 @@ import org.eclipse.edc.web.spi.WebService;
 import org.eclipse.edc.web.spi.configuration.PortMapping;
 import org.eclipse.edc.web.spi.configuration.PortMappingRegistry;
 
-import static org.eclipse.edc.web.spi.configuration.ApiContext.PUBLIC;
-
 public class CustomProxyDataPlaneExtension implements ServiceExtension {
 
     private static final int DEFAULT_PUBLIC_PORT = 8185;
     private static final String DEFAULT_PUBLIC_PATH = "/api/public";
+    private static final String PUBLIC = "public";
 
     @Configuration
     private PublicApiConfiguration apiConfiguration;

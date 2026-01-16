@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.edc.control.plane.api.client)
     implementation(libs.edc.data.plane.self.registration)
     implementation(libs.edc.data.plane.spi)
+    implementation(libs.edc.participant.context.config.core)
 
     implementation(libs.edc.token.core)
     implementation(libs.edc.data.plane.core)
