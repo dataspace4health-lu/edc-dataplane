@@ -2,6 +2,8 @@ plugins {
     `java-library`
     id("checkstyle")
     id("application")
+    id("test-report-aggregation")
+    id("jacoco")
     alias(libs.plugins.shadow)
 }
 
@@ -43,6 +45,8 @@ dependencies {
     implementation(libs.edc.http)
 
     implementation(libs.edc.vault.hashicorp)
+
+    testReportAggregation(project(":extensions:http-pull"))
 }
 
 application {
@@ -55,9 +59,9 @@ sourceSets {
             // First, clear default srcDirs by removing them one by one
             setSrcDirs(emptySet<File>())
 
-            // Find all directories named 'src' under 'extensions/**/src'
+            // Find all 'src/main/java' directories under 'extensions' (exclude test directories)
             val srcFolders = file("extensions").walkTopDown()
-                .filter { it.isDirectory && it.name == "src" }
+                .filter { it.isDirectory && it.path.contains("src/main/java") && it.name == "java" }
                 .toSet()
 
             // Add those directories as source dirs
@@ -81,14 +85,56 @@ tasks.withType<Checkstyle> {
     reports {
         xml.required.set(false)
         html.required.set(true)
-        html.outputLocation.set(file("$buildDir/reports/checkstyle/lint.html"))
+        html.outputLocation.set(layout.buildDirectory.file("reports/checkstyle/lint.html"))
     }
 }
 
-tasks.test {
-    // Change the directory for HTML reports
-    reports.html.outputLocation.set(file("$buildDir/test-results/html/test.html"))
+subprojects {
+    plugins.apply("java")
+    plugins.apply("jacoco")
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
 
-    // Change the directory for JUnit XML test results
-    reports.junitXml.outputLocation.set(file("$buildDir/test-results/xml/test.xml"))
+        testLogging {
+            events("FAILED", "PASSED", "SKIPPED")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            showExceptions = true
+            showCauses = true
+            showStackTraces = true
+            showStandardStreams = true
+        }
+
+        reports {
+            junitXml.required.set(true)
+            junitXml.outputLocation.set(layout.buildDirectory.dir("reports/junit/xml"))
+            html.required.set(true)
+            html.outputLocation.set(layout.buildDirectory.dir("reports/junit/html"))
+        }
+        finalizedBy(tasks.jacocoTestReport)
+    }
+    jacoco {
+        toolVersion = "0.8.10"
+    }
+    tasks.jacocoTestReport {
+        dependsOn(tasks.test)
+        reports {
+            xml.required.set(true)
+            xml.outputLocation.set(layout.buildDirectory.file("reports/jacoco/xml/jacoco.xml"))
+            html.required.set(true)
+            html.outputLocation.set(layout.buildDirectory.dir("reports/jacoco/html"))
+            csv.required.set(false)
+        }
+    }
+}
+
+// 1) Register a single aggregation task
+val allTests by tasks.register<TestReport>("allTests") {
+    destinationDirectory.set(layout.buildDirectory.dir("reports/junit/html"))
+    // Collect results from all subprojects' "test" tasks
+    testResults.from(subprojects.map { it.tasks.named("test") })
+}
+
+// 2) Ensure aggregation runs even if tests fail
+tasks.named("test") {
+    finalizedBy(allTests)
 }

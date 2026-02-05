@@ -1,1 +1,1 @@
-edc.dataplane.CustomProxyDataPlaneExtension
+com.nttdata.dataspace.dataplane.httppull.HttpPullDataPlaneExtension

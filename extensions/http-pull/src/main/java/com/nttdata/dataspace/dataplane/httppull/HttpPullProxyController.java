@@ -1,0 +1,197 @@
+package com.nttdata.dataspace.dataplane.httppull;
+
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import org.eclipse.edc.connector.dataplane.spi.iam.DataPlaneAuthorizationService;
+import org.eclipse.edc.spi.constants.CoreConstants;
+import org.eclipse.edc.spi.monitor.Monitor;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.Collections;
+
+@Path("{any:.*}")
+@Consumes(MediaType.WILDCARD)
+@Produces(MediaType.WILDCARD)
+public class HttpPullProxyController {
+
+    private final DataPlaneAuthorizationService authorizationService;
+    private final Monitor monitor;
+    private final HttpClient httpClient;
+
+    public HttpPullProxyController(DataPlaneAuthorizationService authorizationService, Monitor monitor, HttpClient httpClient) {
+        this.authorizationService = authorizationService;
+        this.monitor = monitor;
+        this.httpClient = httpClient;
+    }
+
+    /**
+     * Proxies HTTP GET requests to the backend data source after authorization.
+     *
+     * @param requestContext the incoming request context containing headers and path info
+     * @return the proxied response from the backend or an error response
+     */
+    @GET
+    public Response proxyGet(@Context ContainerRequestContext requestContext) {
+        var token = requestContext.getHeaderString(HttpHeaders.AUTHORIZATION);
+        if (token == null) {
+            monitor.warning("HTTP Pull request rejected: missing Authorization header");
+            return Response.status(Response.Status.UNAUTHORIZED)
+                    .entity("{\"error\": \"Authorization header is required\"}")
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+
+        var authorization = authorizationService.authorize(token, Collections.emptyMap());
+        if (authorization.failed()) {
+            monitor.warning("HTTP Pull request rejected: authorization failed - %s".formatted(authorization.getFailureDetail()));
+            return Response.status(Response.Status.FORBIDDEN)
+                    .entity("{\"error\": \"Authorization failed\"}")
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+
+        var sourceDataAddress = authorization.getContent();
+        var baseUrl = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "baseUrl");
+        
+        if (baseUrl == null || baseUrl.isBlank()) {
+            monitor.warning("HTTP Pull request rejected: baseUrl is not configured");
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity("{\"error\": \"Backend service not configured\"}")
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+        
+        var requestPath = requestContext.getUriInfo().getPath();
+        var sanitizedPath = sanitizePath(requestPath);
+        var targetUrl = baseUrl.endsWith("/") ? baseUrl + sanitizedPath : baseUrl + "/" + sanitizedPath;
+        
+        if (!isValidTargetUrl(baseUrl, targetUrl)) {
+            monitor.warning("HTTP Pull request rejected: invalid target URL - potential security threat");
+            return Response.status(Response.Status.FORBIDDEN)
+                    .entity("{\"error\": \"Invalid request path\"}")
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+
+        try {
+            monitor.debug("Proxying HTTP Pull request");
+
+            var request = HttpRequest.newBuilder()
+                    .uri(URI.create(targetUrl))
+                    .method(requestContext.getMethod(), HttpRequest.BodyPublishers.ofInputStream(requestContext::getEntityStream))
+                    .build();
+
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+
+            return Response.status(response.statusCode())
+                    .header(HttpHeaders.CONTENT_TYPE,
+                            response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse(MediaType.APPLICATION_OCTET_STREAM))
+                    .entity(response.body())
+                    .build();
+
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            monitor.severe("HTTP Pull proxy request failed: %s".formatted(e.getMessage()), e);
+            return Response.status(Response.Status.BAD_GATEWAY)
+                    .entity("{\"error\": \"Failed to contact backend service\"}")
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+    }
+
+    /**
+     * Sanitizes the request path to prevent path traversal attacks.
+     * Removes leading slashes and rejects paths containing traversal sequences.
+     *
+     * @param path the raw request path
+     * @return sanitized path
+     */
+    private String sanitizePath(String path) {
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+
+        // Normalize path by removing leading slashes
+        var normalized = path.replaceFirst("^/+", "");
+
+        // Reject path traversal attempts
+        if (normalized.contains("..") || normalized.contains("%2e") || normalized.contains("%2E")) {
+            throw new SecurityException("Path traversal attempt detected");
+        }
+
+        // Reject paths with double slashes (could be used to bypass validation)
+        if (normalized.contains("//")) {
+            throw new SecurityException("Invalid path format detected");
+        }
+
+        return normalized;
+    }
+
+    /**
+     * Validates that the target URL is within the scope of the base URL.
+     * Prevents SSRF attacks by ensuring the constructed URL doesn't escape the intended backend.
+     *
+     * @param baseUrl the authorized base URL
+     * @param targetUrl the constructed target URL
+     * @return true if the target URL is valid and safe
+     */
+    private boolean isValidTargetUrl(String baseUrl, String targetUrl) {
+        try {
+            var base = new URI(baseUrl).normalize();
+            var target = new URI(targetUrl).normalize();
+
+            // Ensure scheme matches (prevent protocol switching)
+            if (!base.getScheme().equals(target.getScheme())) {
+                monitor.warning("URL validation failed: scheme mismatch (base: %s, target: %s)"
+                        .formatted(base.getScheme(), target.getScheme()));
+                return false;
+            }
+
+            // Ensure host matches (prevent host switching)
+            if (!base.getHost().equals(target.getHost())) {
+                monitor.warning("URL validation failed: host mismatch (base: %s, target: %s)"
+                        .formatted(base.getHost(), target.getHost()));
+                return false;
+            }
+
+            // Ensure port matches (prevent port switching)
+            if (base.getPort() != target.getPort()) {
+                monitor.warning("URL validation failed: port mismatch (base: %d, target: %d)"
+                        .formatted(base.getPort(), target.getPort()));
+                return false;
+            }
+
+            // Ensure target path starts with base path (prevent path escape)
+            var basePath = base.getPath() != null ? base.getPath() : "/";
+            var targetPath = target.getPath() != null ? target.getPath() : "/";
+            
+            if (!targetPath.startsWith(basePath)) {
+                monitor.warning("URL validation failed: target path does not start with base path");
+                return false;
+            }
+
+            return true;
+
+        } catch (URISyntaxException e) {
+            monitor.warning("URL validation failed: invalid URI syntax - %s".formatted(e.getMessage()));
+            return false;
+        } catch (Exception e) {
+            monitor.warning("URL validation failed: %s".formatted(e.getMessage()));
+            return false;
+        }
+    }
+}
