@@ -21,11 +21,11 @@ import org.eclipse.edc.spi.monitor.Monitor;
 import org.eclipse.edc.spi.result.Result;
 import org.eclipse.edc.spi.types.domain.DataAddress;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -57,6 +57,7 @@ class HttpPullProxyControllerTest {
     private static final String VALID_TOKEN = "Bearer valid-token";
     private static final String BASE_URL = "https://backend.example.com/data";
     private static final String BASE_URL_PROPERTY = CoreConstants.EDC_NAMESPACE + "baseUrl";
+    private static final String PATH_PROPERTY = CoreConstants.EDC_NAMESPACE + "path";
 
     @Mock
     private DataPlaneAuthorizationService authorizationService;
@@ -80,428 +81,506 @@ class HttpPullProxyControllerTest {
         controller = new HttpPullProxyController(authorizationService, monitor, httpClient);
     }
 
-    @Nested
-    class AuthorizationTests {
+    // --- Authorization ---
 
-        @Test
-        void proxyGet_withMissingAuthorizationHeader_shouldReturn401() {
-            // Given
-            when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(null);
+    @Test
+    void proxyGet_withMissingAuthorizationHeader_shouldReturn401() {
+        // Given
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(null);
 
-            // When
-            Response response = controller.proxyGet(requestContext);
+        // When
+        Response response = controller.proxyGet(requestContext);
 
-            // Then
-            assertThat(response.getStatus()).isEqualTo(Response.Status.UNAUTHORIZED.getStatusCode());
-            assertThat(response.getEntity().toString()).contains("Authorization header is required");
-            assertThat(response.getMediaType().toString()).isEqualTo(MediaType.APPLICATION_JSON);
-            verify(monitor).warning(anyString());
-        }
-
-        @Test
-        void proxyGet_withFailedAuthorization_shouldReturn403() {
-            // Given
-            when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
-            when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
-                    .thenReturn(Result.failure("Invalid token"));
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
-            assertThat(response.getEntity().toString()).contains("Authorization failed");
-            verify(monitor).warning(anyString());
-        }
-
-        @Test
-        void proxyGet_withValidAuthorization_shouldProceedToProxy() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.UNAUTHORIZED.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("Authorization header is required");
+        assertThat(response.getMediaType().toString()).isEqualTo(MediaType.APPLICATION_JSON);
+        verify(monitor).warning(anyString());
     }
 
-    @Nested
-    class BackendConfigurationTests {
+    @Test
+    void proxyGet_withFailedAuthorization_shouldReturn403() {
+        // Given
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
+        when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
+                .thenReturn(Result.failure("Invalid token"));
 
-        @Test
-        void proxyGet_withMissingBaseUrl_shouldReturn500() {
-            // Given
-            when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
+        // When
+        Response response = controller.proxyGet(requestContext);
 
-            var dataAddress = DataAddress.Builder.newInstance()
-                    .type("HttpData")
-                    .build();
-            when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
-                    .thenReturn(Result.success(dataAddress));
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode());
-            assertThat(response.getEntity().toString()).contains("Backend service not configured");
-            verify(monitor).warning(anyString());
-        }
-
-        @Test
-        void proxyGet_withBlankBaseUrl_shouldReturn500() {
-            // Given
-            when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
-
-            var dataAddress = DataAddress.Builder.newInstance()
-                    .type("HttpData")
-                    .property(BASE_URL_PROPERTY, "   ")
-                    .build();
-            when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
-                    .thenReturn(Result.success(dataAddress));
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode());
-            assertThat(response.getEntity().toString()).contains("Backend service not configured");
-        }
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("Authorization failed");
+        verify(monitor).warning(anyString());
     }
 
-    @Nested
-    class PathSecurityTests {
+    @Test
+    void proxyGet_withValidAuthorization_shouldProceedToProxy() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        setupSuccessfulHttpResponse();
 
-        @ParameterizedTest
-        @ValueSource(strings = {"../secret", "..%2fsecret", "foo/../bar", "..%2Fsecret"})
-        void proxyGet_withPathTraversalAttempt_shouldThrowSecurityException(String maliciousPath) {
-            // Given
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn(maliciousPath);
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        // When
+        Response response = controller.proxyGet(requestContext);
 
-            // When/Then - SecurityException is thrown by sanitizePath and propagates
-            assertThatThrownBy(() -> controller.proxyGet(requestContext))
-                    .isInstanceOf(SecurityException.class)
-                    .hasMessageContaining("Path traversal attempt detected");
-        }
-
-        @ParameterizedTest
-        @ValueSource(strings = {"foo//bar", "foo//"})
-        void proxyGet_withDoubleSlashPath_shouldThrowSecurityException(String invalidPath) {
-            // Given
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn(invalidPath);
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-
-            // When/Then - SecurityException is thrown by sanitizePath and propagates
-            assertThatThrownBy(() -> controller.proxyGet(requestContext))
-                    .isInstanceOf(SecurityException.class)
-                    .hasMessageContaining("Invalid path format detected");
-        }
-
-        @Test
-        void proxyGet_withNormalPath_shouldSucceed() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
-
-        @Test
-        void proxyGet_withEmptyPath_shouldSucceed() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn("");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
-
-        @Test
-        void proxyGet_withLeadingSlashes_shouldNormalize() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn("/resource");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
     }
 
-    @Nested
-    class ProxyRequestTests {
+    // --- Backend Configuration ---
 
-        @Test
-        void proxyGet_successful_shouldReturnBackendResponse() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            setupSuccessfulHttpResponse();
+    @Test
+    void proxyGet_withMissingBaseUrl_shouldReturn500() {
+        // Given
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
 
-            // When
-            Response response = controller.proxyGet(requestContext);
+        var dataAddress = DataAddress.Builder.newInstance()
+                .type("HttpData")
+                .build();
+        when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
+                .thenReturn(Result.success(dataAddress));
 
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-            verify(httpClient).send(any(HttpRequest.class), any());
-        }
+        // When
+        Response response = controller.proxyGet(requestContext);
 
-        @Test
-        void proxyGet_withIOException_shouldReturn502() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            when(httpClient.send(any(), any())).thenThrow(new IOException("Connection refused"));
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_GATEWAY.getStatusCode());
-            assertThat(response.getEntity().toString()).contains("Failed to contact backend service");
-            verify(monitor).severe(anyString(), any(IOException.class));
-        }
-
-        @Test
-        void proxyGet_withInterruptedException_shouldReturn502AndPreserveInterrupt() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            when(httpClient.send(any(), any())).thenThrow(new InterruptedException("Interrupted"));
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_GATEWAY.getStatusCode());
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
-            Thread.interrupted(); // Clear the interrupt flag
-        }
-
-        @Test
-        void proxyGet_shouldPreserveContentType() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            setupHttpResponseWithContentType(200, "data", "application/json");
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(response.getHeaderString(HttpHeaders.CONTENT_TYPE)).isEqualTo("application/json");
-        }
-
-        @Test
-        void proxyGet_withMissingContentType_shouldDefaultToOctetStream() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            setupHttpResponseWithContentType(200, "data", null);
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(response.getHeaderString(HttpHeaders.CONTENT_TYPE))
-                    .isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
-        }
-
-        @Test
-        void proxyGet_shouldForwardBackendStatusCode() throws Exception {
-            // Given
-            setupSuccessfulAuthorization();
-            setupHttpResponseWithContentType(404, "Not Found", "text/plain");
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(404);
-        }
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("Backend service not configured");
+        verify(monitor).warning(anyString());
     }
 
-    @Nested
-    class UrlConstructionTests {
+    @Test
+    void proxyGet_withBlankBaseUrl_shouldReturn500() {
+        // Given
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
 
-        @Test
-        void proxyGet_withTrailingSlashBaseUrl_shouldConstructCorrectUrl() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress("https://backend.example.com/data/");
-            when(uriInfo.getPath()).thenReturn("resource");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
+        var dataAddress = DataAddress.Builder.newInstance()
+                .type("HttpData")
+                .property(BASE_URL_PROPERTY, "   ")
+                .build();
+        when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
+                .thenReturn(Result.success(dataAddress));
 
-            // When
-            Response response = controller.proxyGet(requestContext);
+        // When
+        Response response = controller.proxyGet(requestContext);
 
-            // Then - Should not have double slash
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
-
-        @Test
-        void proxyGet_withoutTrailingSlashBaseUrl_shouldConstructCorrectUrl() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress("https://backend.example.com/data");
-            when(uriInfo.getPath()).thenReturn("resource");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("Backend service not configured");
     }
 
-    @Nested
-    class UrlValidationTests {
+    // --- Path Security ---
 
-        @Test
-        void proxyGet_withNullPath_shouldSucceed() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn(null);
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
+    @ParameterizedTest
+    @ValueSource(strings = {"../secret", "..%2fsecret", "foo/../bar", "..%2Fsecret"})
+    void proxyGet_withPathTraversalAttempt_shouldThrowSecurityException(String maliciousPath) {
+        // Given
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn(maliciousPath);
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
 
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
-
-        @Test
-        void proxyGet_withPathEscapeAttempt_shouldThrowSecurityException() {
-            // Given - attempting to escape the base path
-            setupAuthorizationWithDataAddress("https://backend.example.com/api/v1");
-            when(uriInfo.getPath()).thenReturn("../../../../etc/passwd");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-
-            // When/Then - Should throw SecurityException due to path traversal
-            assertThatThrownBy(() -> controller.proxyGet(requestContext))
-                    .isInstanceOf(SecurityException.class);
-        }
-
-        @Test
-        void proxyGet_withValidSubpath_shouldSucceed() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress("https://backend.example.com/api");
-            when(uriInfo.getPath()).thenReturn("v1/resource");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
-
-        @Test
-        void proxyGet_withEncodedPathTraversal_shouldThrowSecurityException() {
-            // Given - URL encoded path traversal attempt
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn("%2e%2e/secret");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-
-            // When/Then
-            assertThatThrownBy(() -> controller.proxyGet(requestContext))
-                    .isInstanceOf(SecurityException.class)
-                    .hasMessageContaining("Path traversal attempt detected");
-        }
-
-        @Test
-        void proxyGet_withUppercaseEncodedTraversal_shouldThrowSecurityException() {
-            // Given - uppercase URL encoded path traversal attempt
-            setupAuthorizationWithDataAddress(BASE_URL);
-            when(uriInfo.getPath()).thenReturn("%2E%2E/secret");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-
-            // When/Then
-            assertThatThrownBy(() -> controller.proxyGet(requestContext))
-                    .isInstanceOf(SecurityException.class)
-                    .hasMessageContaining("Path traversal attempt detected");
-        }
-
-        @Test
-        void proxyGet_withNestedPath_shouldSucceed() throws Exception {
-            // Given
-            setupAuthorizationWithDataAddress("https://backend.example.com/api");
-            when(uriInfo.getPath()).thenReturn("v1/users/123/orders");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-            when(requestContext.getMethod()).thenReturn("GET");
-            when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
-            setupSuccessfulHttpResponse();
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then
-            assertThat(response.getStatus()).isEqualTo(200);
-        }
-
-        @Test
-        void proxyGet_withMalformedBaseUrl_shouldReturn403() {
-            // Given - malformed base URL that will cause URISyntaxException in isValidTargetUrl
-            setupAuthorizationWithDataAddress("ht tp://invalid url with spaces");
-            when(uriInfo.getPath()).thenReturn("resource");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then - should return 403 due to URI parsing error
-            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
-            assertThat(response.getEntity().toString()).contains("Invalid request path");
-        }
-
-        @Test
-        void proxyGet_withInvalidUriCharacters_shouldReturn403() {
-            // Given - base URL with invalid URI characters
-            setupAuthorizationWithDataAddress("https://backend.example.com/data[invalid]");
-            when(uriInfo.getPath()).thenReturn("resource");
-            when(requestContext.getUriInfo()).thenReturn(uriInfo);
-
-            // When
-            Response response = controller.proxyGet(requestContext);
-
-            // Then - should return 403 due to URI parsing error
-            assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
-        }
+        // When/Then - SecurityException is thrown by sanitizePath and propagates
+        assertThatThrownBy(() -> controller.proxyGet(requestContext))
+                .isInstanceOf(SecurityException.class)
+                .hasMessageContaining("Path traversal attempt detected");
     }
 
-    // Helper methods
+    @ParameterizedTest
+    @ValueSource(strings = {"foo//bar", "foo//"})
+    void proxyGet_withDoubleSlashPath_shouldThrowSecurityException(String invalidPath) {
+        // Given
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn(invalidPath);
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+
+        // When/Then - SecurityException is thrown by sanitizePath and propagates
+        assertThatThrownBy(() -> controller.proxyGet(requestContext))
+                .isInstanceOf(SecurityException.class)
+                .hasMessageContaining("Invalid path format detected");
+    }
+
+    @Test
+    void proxyGet_withNormalPath_shouldSucceed() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void proxyGet_withEmptyPath_shouldSucceed() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn("");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void proxyGet_withLeadingSlashes_shouldNormalize() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn("/resource");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    // --- Proxy Request ---
+
+    @Test
+    void proxyGet_successful_shouldReturnBackendResponse() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(any(HttpRequest.class), any());
+    }
+
+    @Test
+    void proxyGet_withIOException_shouldReturn502() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        when(httpClient.send(any(), any())).thenThrow(new IOException("Connection refused"));
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_GATEWAY.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("Failed to contact backend service");
+        verify(monitor).severe(anyString(), any(IOException.class));
+    }
+
+    @Test
+    void proxyGet_withInterruptedException_shouldReturn502AndPreserveInterrupt() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        when(httpClient.send(any(), any())).thenThrow(new InterruptedException("Interrupted"));
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_GATEWAY.getStatusCode());
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        Thread.interrupted(); // Clear the interrupt flag
+    }
+
+    @Test
+    void proxyGet_shouldPreserveContentType() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        setupHttpResponseWithContentType(200, "data", "application/json");
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeaderString(HttpHeaders.CONTENT_TYPE)).isEqualTo("application/json");
+    }
+
+    @Test
+    void proxyGet_withMissingContentType_shouldDefaultToOctetStream() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        setupHttpResponseWithContentType(200, "data", null);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeaderString(HttpHeaders.CONTENT_TYPE))
+                .isEqualTo(MediaType.APPLICATION_OCTET_STREAM);
+    }
+
+    @Test
+    void proxyGet_shouldForwardBackendStatusCode() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        setupHttpResponseWithContentType(404, "Not Found", "text/plain");
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(404);
+    }
+
+    // --- URL Construction ---
+
+    @Test
+    void proxyGet_withTrailingSlashBaseUrl_shouldConstructCorrectUrl() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress("https://backend.example.com/data/");
+        when(uriInfo.getPath()).thenReturn("resource");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then - Should not have double slash
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void proxyGet_withoutTrailingSlashBaseUrl_shouldConstructCorrectUrl() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress("https://backend.example.com/data");
+        when(uriInfo.getPath()).thenReturn("resource");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    // --- URL Validation ---
+
+    @Test
+    void proxyGet_withNullPath_shouldSucceed() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn(null);
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void proxyGet_withPathEscapeAttempt_shouldThrowSecurityException() {
+        // Given - attempting to escape the base path
+        setupAuthorizationWithDataAddress("https://backend.example.com/api/v1");
+        when(uriInfo.getPath()).thenReturn("../../../../etc/passwd");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+
+        // When/Then - Should throw SecurityException due to path traversal
+        assertThatThrownBy(() -> controller.proxyGet(requestContext))
+                .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    void proxyGet_withValidSubpath_shouldSucceed() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress("https://backend.example.com/api");
+        when(uriInfo.getPath()).thenReturn("v1/resource");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void proxyGet_withEncodedPathTraversal_shouldThrowSecurityException() {
+        // Given - URL encoded path traversal attempt
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn("%2e%2e/secret");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+
+        // When/Then
+        assertThatThrownBy(() -> controller.proxyGet(requestContext))
+                .isInstanceOf(SecurityException.class)
+                .hasMessageContaining("Path traversal attempt detected");
+    }
+
+    @Test
+    void proxyGet_withUppercaseEncodedTraversal_shouldThrowSecurityException() {
+        // Given - uppercase URL encoded path traversal attempt
+        setupAuthorizationWithDataAddress(BASE_URL);
+        when(uriInfo.getPath()).thenReturn("%2E%2E/secret");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+
+        // When/Then
+        assertThatThrownBy(() -> controller.proxyGet(requestContext))
+                .isInstanceOf(SecurityException.class)
+                .hasMessageContaining("Path traversal attempt detected");
+    }
+
+    @Test
+    void proxyGet_withNestedPath_shouldSucceed() throws Exception {
+        // Given
+        setupAuthorizationWithDataAddress("https://backend.example.com/api");
+        when(uriInfo.getPath()).thenReturn("v1/users/123/orders");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void proxyGet_withMalformedBaseUrl_shouldReturn403() {
+        // Given - malformed base URL that will cause URISyntaxException in isValidTargetUrl
+        setupAuthorizationWithDataAddress("ht tp://invalid url with spaces");
+        when(uriInfo.getPath()).thenReturn("resource");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then - should return 403 due to URI parsing error
+        assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("Invalid request path");
+    }
+
+    @Test
+    void proxyGet_withInvalidUriCharacters_shouldReturn403() {
+        // Given - base URL with invalid URI characters
+        setupAuthorizationWithDataAddress("https://backend.example.com/data[invalid]");
+        when(uriInfo.getPath()).thenReturn("resource");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then - should return 403 due to URI parsing error
+        assertThat(response.getStatus()).isEqualTo(Response.Status.FORBIDDEN.getStatusCode());
+    }
+
+    // --- DataAddress Path ---
+
+    @Test
+    void proxyGet_withDataAddressPath_shouldPrependPathToTargetUrl() throws Exception {
+        // Given: DataAddress has path="todos", consumer calls /api with no sub-path
+        setupAuthorizationWithDataAddressAndPath("https://backend.example.com", "todos");
+        when(uriInfo.getPath()).thenReturn("");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then: URL should be baseUrl + "/" + path
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().uri().toString())
+                .isEqualTo("https://backend.example.com/todos");
+    }
+
+    @Test
+    void proxyGet_withDataAddressPathAndLeadingSlash_shouldNormalizePath() throws Exception {
+        // Given: DataAddress has path="/todos" (leading slash)
+        setupAuthorizationWithDataAddressAndPath("https://backend.example.com", "/todos");
+        when(uriInfo.getPath()).thenReturn("");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then: leading slash in path should be normalized
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().uri().toString())
+                .isEqualTo("https://backend.example.com/todos");
+    }
+
+    @Test
+    void proxyGet_withDataAddressPathAndConsumerSubpath_shouldCombinePaths() throws Exception {
+        // Given: DataAddress has path="todos", consumer calls /api/1
+        setupAuthorizationWithDataAddressAndPath("https://backend.example.com", "todos");
+        when(uriInfo.getPath()).thenReturn("1");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then: URL should be baseUrl + "/" + dataAddressPath + "/" + consumerSubPath
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().uri().toString())
+                .isEqualTo("https://backend.example.com/todos/1");
+    }
+
+    @Test
+    void proxyGet_withNoDataAddressPath_shouldUseRequestPathOnly() throws Exception {
+        // Given: DataAddress has no path, consumer calls /api/todos
+        setupAuthorizationWithDataAddress("https://backend.example.com");
+        when(uriInfo.getPath()).thenReturn("todos");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then: falls back to old behaviour — request path appended to baseUrl
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().uri().toString())
+                .isEqualTo("https://backend.example.com/todos");
+    }
+
+    // --- Helper methods ---
 
     private void setupSuccessfulAuthorization() {
         when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
@@ -518,6 +597,17 @@ class HttpPullProxyControllerTest {
         var dataAddress = DataAddress.Builder.newInstance()
                 .type("HttpData")
                 .property(BASE_URL_PROPERTY, baseUrl)
+                .build();
+        when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
+                .thenReturn(Result.success(dataAddress));
+    }
+
+    private void setupAuthorizationWithDataAddressAndPath(String baseUrl, String path) {
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
+        var dataAddress = DataAddress.Builder.newInstance()
+                .type("HttpData")
+                .property(BASE_URL_PROPERTY, baseUrl)
+                .property(PATH_PROPERTY, path)
                 .build();
         when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
                 .thenReturn(Result.success(dataAddress));

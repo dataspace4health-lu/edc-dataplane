@@ -64,7 +64,7 @@ public class HttpPullProxyController {
 
         var sourceDataAddress = authorization.getContent();
         var baseUrl = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "baseUrl");
-        
+
         if (baseUrl == null || baseUrl.isBlank()) {
             monitor.warning("HTTP Pull request rejected: baseUrl is not configured");
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
@@ -72,11 +72,12 @@ public class HttpPullProxyController {
                     .type(MediaType.APPLICATION_JSON)
                     .build();
         }
-        
-        var requestPath = requestContext.getUriInfo().getPath();
-        var sanitizedPath = sanitizePath(requestPath);
-        var targetUrl = baseUrl.endsWith("/") ? baseUrl + sanitizedPath : baseUrl + "/" + sanitizedPath;
-        
+
+        var dataAddressPath = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "path");
+        var sanitizedRequestPath = sanitizePath(requestContext.getUriInfo().getPath());
+        var combinedPath = buildCombinedPath(dataAddressPath, sanitizedRequestPath);
+        var targetUrl = baseUrl.endsWith("/") ? baseUrl + combinedPath : baseUrl + "/" + combinedPath;
+
         if (!isValidTargetUrl(baseUrl, targetUrl)) {
             monitor.warning("HTTP Pull request rejected: invalid target URL - potential security threat");
             return Response.status(Response.Status.FORBIDDEN)
@@ -85,26 +86,45 @@ public class HttpPullProxyController {
                     .build();
         }
 
+        return executeRequest(targetUrl, requestContext);
+    }
+
+    private String buildCombinedPath(String dataAddressPath, String sanitizedRequestPath) {
+        if (dataAddressPath == null || dataAddressPath.isBlank()) {
+            return sanitizedRequestPath;
+        }
+        // Strip leading and trailing slashes without regex to avoid ReDoS
+        var normalized = dataAddressPath;
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return sanitizedRequestPath.isEmpty() ? normalized : normalized + "/" + sanitizedRequestPath;
+    }
+
+    private Response executeRequest(String targetUrl, ContainerRequestContext requestContext) {
         try {
             monitor.debug("Proxying HTTP Pull request");
-
             var request = HttpRequest.newBuilder()
                     .uri(URI.create(targetUrl))
                     .method(requestContext.getMethod(), HttpRequest.BodyPublishers.ofInputStream(requestContext::getEntityStream))
                     .build();
-
             var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-
             return Response.status(response.statusCode())
                     .header(HttpHeaders.CONTENT_TYPE,
                             response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse(MediaType.APPLICATION_OCTET_STREAM))
                     .entity(response.body())
                     .build();
-
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            monitor.severe("HTTP Pull proxy request interrupted: %s".formatted(e.getMessage()), e);
+            return Response.status(Response.Status.BAD_GATEWAY)
+                    .entity("{\"error\": \"Failed to contact backend service\"}")
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        } catch (IOException e) {
             monitor.severe("HTTP Pull proxy request failed: %s".formatted(e.getMessage()), e);
             return Response.status(Response.Status.BAD_GATEWAY)
                     .entity("{\"error\": \"Failed to contact backend service\"}")
