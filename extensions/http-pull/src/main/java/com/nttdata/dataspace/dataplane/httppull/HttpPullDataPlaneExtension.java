@@ -7,6 +7,7 @@ import org.eclipse.edc.runtime.metamodel.annotation.Configuration;
 import org.eclipse.edc.runtime.metamodel.annotation.Inject;
 import org.eclipse.edc.runtime.metamodel.annotation.Setting;
 import org.eclipse.edc.runtime.metamodel.annotation.Settings;
+import org.eclipse.edc.spi.security.Vault;
 import org.eclipse.edc.spi.system.ServiceExtension;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
 import org.eclipse.edc.web.spi.WebService;
@@ -47,6 +48,9 @@ public class HttpPullDataPlaneExtension implements ServiceExtension {
     @Inject
     private DataPlaneAuthorizationService authorizationService;
 
+    @Inject
+    private Vault vault;
+
     @Override
     public String name() {
         return EXTENSION_NAME;
@@ -62,12 +66,13 @@ public class HttpPullDataPlaneExtension implements ServiceExtension {
         }
 
         var httpClient = HttpClient.newHttpClient();
+        var authResolver = new BackendAuthResolver(vault, monitor);
 
         portMappingRegistry.register(new PortMapping(PUBLIC_API_CONTEXT, apiConfiguration.port(), apiConfiguration.path()));
 
         generatorService.addGeneratorFunction(HTTP_DATA_TYPE, dataAddress -> Endpoint.url(proxyPublicEndpoint));
 
-        webService.registerResource(PUBLIC_API_CONTEXT, new HttpPullProxyController(authorizationService, monitor, httpClient));
+        webService.registerResource(PUBLIC_API_CONTEXT, new HttpPullProxyController(authorizationService, authResolver, monitor, httpClient));
 
         monitor.info("HTTP Pull Data Plane Extension initialized on port %d with path %s"
                 .formatted(apiConfiguration.port(), apiConfiguration.path()));

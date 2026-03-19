@@ -27,11 +27,16 @@ import java.util.Collections;
 public class HttpPullProxyController {
 
     private final DataPlaneAuthorizationService authorizationService;
+    private final BackendAuthResolver authResolver;
     private final Monitor monitor;
     private final HttpClient httpClient;
 
-    public HttpPullProxyController(DataPlaneAuthorizationService authorizationService, Monitor monitor, HttpClient httpClient) {
+    public HttpPullProxyController(DataPlaneAuthorizationService authorizationService,
+                                   BackendAuthResolver authResolver,
+                                   Monitor monitor,
+                                   HttpClient httpClient) {
         this.authorizationService = authorizationService;
+        this.authResolver = authResolver;
         this.monitor = monitor;
         this.httpClient = httpClient;
     }
@@ -63,6 +68,7 @@ public class HttpPullProxyController {
         }
 
         var sourceDataAddress = authorization.getContent();
+        monitor.debug("HTTP Pull: resolving source data address type=%s".formatted(sourceDataAddress.getType()));
         var baseUrl = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "baseUrl");
 
         if (baseUrl == null || baseUrl.isBlank()) {
@@ -86,7 +92,8 @@ public class HttpPullProxyController {
                     .build();
         }
 
-        return executeRequest(targetUrl, requestContext);
+        var authHeader = authResolver.resolve(sourceDataAddress).orElse(null);
+        return executeRequest(targetUrl, requestContext, authHeader);
     }
 
     private String buildCombinedPath(String dataAddressPath, String sanitizedRequestPath) {
@@ -104,13 +111,20 @@ public class HttpPullProxyController {
         return sanitizedRequestPath.isEmpty() ? normalized : normalized + "/" + sanitizedRequestPath;
     }
 
-    private Response executeRequest(String targetUrl, ContainerRequestContext requestContext) {
+    private Response executeRequest(String targetUrl, ContainerRequestContext requestContext, BackendAuthResolver.AuthHeader authHeader) {
         try {
-            monitor.debug("Proxying HTTP Pull request");
-            var request = HttpRequest.newBuilder()
+            monitor.debug("HTTP Pull: proxying request to %s".formatted(targetUrl));
+
+            var reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(targetUrl))
-                    .method(requestContext.getMethod(), HttpRequest.BodyPublishers.ofInputStream(requestContext::getEntityStream))
-                    .build();
+                    .method(requestContext.getMethod(), HttpRequest.BodyPublishers.ofInputStream(requestContext::getEntityStream));
+
+            if (authHeader != null) {
+                reqBuilder.header(authHeader.name(), authHeader.value());
+                monitor.debug("HTTP Pull: injecting backend auth header '%s'".formatted(authHeader.name()));
+            }
+
+            var request = reqBuilder.build();
             var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
             return Response.status(response.statusCode())
                     .header(HttpHeaders.CONTENT_TYPE,

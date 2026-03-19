@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(libs.edc.data.plane.spi)
+    implementation(libs.edc.vault.hashicorp)
     implementation(libs.edc.web.spi)
     implementation(libs.edc.api.observability)
 

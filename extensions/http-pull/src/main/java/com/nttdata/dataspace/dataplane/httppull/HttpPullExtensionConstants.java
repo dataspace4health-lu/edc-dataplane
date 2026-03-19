@@ -21,6 +21,11 @@ public final class HttpPullExtensionConstants {
     // Data type identifier for the HTTP Pull service
     public static final String HTTP_DATA_TYPE = "HttpData";
 
+    // Data address auth property keys
+    public static final String AUTH_KEY_PROP = "authKey";
+    public static final String AUTH_CODE_PROP = "authCode";
+    public static final String SECRET_NAME_PROP = "secretName";
+
     private HttpPullExtensionConstants() {
     }
 }

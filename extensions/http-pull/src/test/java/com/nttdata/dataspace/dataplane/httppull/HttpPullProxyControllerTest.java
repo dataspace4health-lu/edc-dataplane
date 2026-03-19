@@ -63,6 +63,9 @@ class HttpPullProxyControllerTest {
     private DataPlaneAuthorizationService authorizationService;
 
     @Mock
+    private BackendAuthResolver authResolver;
+
+    @Mock
     private Monitor monitor;
 
     @Mock
@@ -78,7 +81,9 @@ class HttpPullProxyControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new HttpPullProxyController(authorizationService, monitor, httpClient);
+        controller = new HttpPullProxyController(authorizationService, authResolver, monitor, httpClient);
+        // Default: no auth header resolved (public backend)
+        when(authResolver.resolve(any())).thenReturn(Optional.empty());
     }
 
     // --- Authorization ---
@@ -578,6 +583,44 @@ class HttpPullProxyControllerTest {
         verify(httpClient).send(requestCaptor.capture(), any());
         assertThat(requestCaptor.getValue().uri().toString())
                 .isEqualTo("https://backend.example.com/todos");
+    }
+
+    // --- Backend auth header injection ---
+
+    @Test
+    void proxyGet_withAuthHeaderFromResolver_shouldInjectOnBackendRequest() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        when(authResolver.resolve(any())).thenReturn(Optional.of(new BackendAuthResolver.AuthHeader("X-Api-Key", "secret-123")));
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().headers().firstValue("X-Api-Key")).hasValue("secret-123");
+    }
+
+    @Test
+    void proxyGet_withNoAuthHeaderFromResolver_shouldNotInjectAuthOnBackendRequest() throws Exception {
+        // Given
+        setupSuccessfulAuthorization();
+        when(authResolver.resolve(any())).thenReturn(Optional.empty());
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().headers().firstValue("Authorization")).isEmpty();
     }
 
     // --- Helper methods ---
