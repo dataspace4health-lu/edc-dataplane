@@ -65,7 +65,9 @@ public class HttpPullDataPlaneExtension implements ServiceExtension {
                     .formatted(PROXY_PUBLIC_ENDPOINT_KEY));
         }
 
-        var httpClient = HttpClient.newHttpClient();
+        var httpClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
         var authResolver = new BackendAuthResolver(vault, monitor);
 
         portMappingRegistry.register(new PortMapping(PUBLIC_API_CONTEXT, apiConfiguration.port(), apiConfiguration.path()));

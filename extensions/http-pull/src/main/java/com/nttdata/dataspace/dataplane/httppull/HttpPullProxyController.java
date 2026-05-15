@@ -82,7 +82,7 @@ public class HttpPullProxyController {
         var dataAddressPath = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "path");
         var sanitizedRequestPath = sanitizePath(requestContext.getUriInfo().getPath());
         var combinedPath = buildCombinedPath(dataAddressPath, sanitizedRequestPath);
-        var targetUrl = baseUrl.endsWith("/") ? baseUrl + combinedPath : baseUrl + "/" + combinedPath;
+        var targetUrl = buildTargetUrl(baseUrl, combinedPath);
 
         if (!isValidTargetUrl(baseUrl, targetUrl)) {
             monitor.warning("HTTP Pull request rejected: invalid target URL - potential security threat");
@@ -109,6 +109,13 @@ public class HttpPullProxyController {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
         return sanitizedRequestPath.isEmpty() ? normalized : normalized + "/" + sanitizedRequestPath;
+    }
+
+    private String buildTargetUrl(String baseUrl, String combinedPath) {
+        if (combinedPath == null || combinedPath.isEmpty()) {
+            return baseUrl;
+        }
+        return baseUrl.endsWith("/") ? baseUrl + combinedPath : baseUrl + "/" + combinedPath;
     }
 
     private Response executeRequest(String targetUrl, ContainerRequestContext requestContext, BackendAuthResolver.AuthHeader authHeader) {

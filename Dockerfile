@@ -24,7 +24,9 @@ RUN ./gradlew shadowJar --no-daemon -x test
 
 
 # ---- Runtime stage ----
-FROM eclipse-temurin:17-jre
+# Pin the distro variant so rebuilds stay on the apt-based Jammy image instead of
+# inheriting newer default Ubuntu bases that include vulnerable /usr/bin/pebble.
+FROM eclipse-temurin:17-jre-jammy
 WORKDIR /app
 
 # Set default log level (can be overridden at runtime)
@@ -37,7 +39,6 @@ ARG APP_UID=10100
 # Install helper tools and create user
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl jq \
-    && apt-get upgrade -y \
         dirmngr \
         gnupg \
         gnupg-utils \
@@ -46,7 +47,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gpgconf \
         gpgsm \
         gpgv \
-        keyboxd \
     && rm -rf /var/lib/apt/lists/* \
     && addgroup --system "$APP_USER" \
     && adduser \

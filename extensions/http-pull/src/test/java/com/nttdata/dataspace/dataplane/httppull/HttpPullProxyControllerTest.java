@@ -227,11 +227,15 @@ class HttpPullProxyControllerTest {
         when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
         setupSuccessfulHttpResponse();
 
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
         // When
         Response response = controller.proxyGet(requestContext);
 
         // Then
         assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().uri().toString()).isEqualTo(BASE_URL);
     }
 
     @Test

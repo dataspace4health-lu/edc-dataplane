@@ -29,6 +29,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import java.lang.reflect.Field;
+import java.net.http.HttpClient;
 import java.util.function.Function;
 
 import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstants.DEFAULT_PUBLIC_PATH;
@@ -87,7 +88,6 @@ class HttpPullDataPlaneExtensionTest {
     }
 
     @Test
-        @SuppressWarnings("unchecked")
     void testName() {
         assertThat(extension.name()).isEqualTo(EXTENSION_NAME);
     }
@@ -142,9 +142,30 @@ class HttpPullDataPlaneExtensionTest {
         verify(generatorService).addGeneratorFunction(eq(HTTP_DATA_TYPE), generatorCaptor.capture());
 
         // Verify the generator function returns the correct endpoint
+        @SuppressWarnings("unchecked")
         Function<DataAddress, Endpoint> generatorFunction = generatorCaptor.getValue();
         var endpoint = generatorFunction.apply(mock(DataAddress.class));
         assertThat(endpoint.endpoint()).isEqualTo(TEST_PUBLIC_ENDPOINT);
+    }
+
+    @Test
+    void testInitializeCreatesRedirectFollowingHttpClient() throws Exception {
+        // Given
+        injectField("proxyPublicEndpoint", TEST_PUBLIC_ENDPOINT);
+        injectConfiguration(DEFAULT_PUBLIC_PORT, DEFAULT_PUBLIC_PATH);
+
+        var controllerCaptor = ArgumentCaptor.forClass(HttpPullProxyController.class);
+
+        // When
+        extension.initialize(context);
+
+        // Then
+        verify(webService).registerResource(eq(PUBLIC_API_CONTEXT), controllerCaptor.capture());
+        var controller = controllerCaptor.getValue();
+        Field httpClientField = HttpPullProxyController.class.getDeclaredField("httpClient");
+        httpClientField.setAccessible(true);
+        var httpClient = (HttpClient) httpClientField.get(controller);
+        assertThat(httpClient.followRedirects()).isEqualTo(HttpClient.Redirect.NORMAL);
     }
 
     @Test
