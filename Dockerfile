@@ -65,7 +65,7 @@ COPY --from=builder /workspace/build/libs/*.jar /app/dataplane.jar
 RUN chown -R "$APP_USER":"$APP_USER" /app
 
 # Drop privileges: run as non-root
-USER "$APP_USER"
+USER ${APP_UID}
 
 # Run the jar with config + logging
 CMD ["/bin/sh", "-c", "java -jar /app/dataplane.jar --log-level=${LOG_LEVEL}"]
