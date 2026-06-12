@@ -26,6 +26,13 @@ allprojects {
     // Pin Eclipse Jetty to 12.1.7 to fix CVE-2026-2332 (HIGH) — HTTP/1.1 request smuggling
     // via malformed chunk extensions. Affects 12.1.6 and earlier in the 12.1.x line; fixed in
     // 12.1.7.
+    //
+    // Pin Netty to 4.1.135.Final to fix:
+    //   CVE-2026-44249 (HIGH) — IPv6 subnet filter bypass via incorrect masking in
+    //     IpSubnetFilterRule.compareTo(); fixed in 4.1.135.Final / 4.2.15.Final.
+    //   CVE-2026-45416 (HIGH) — SslClientHelloHandler allocates up to 16 MiB eagerly from a
+    //     client-controlled length field when maxClientHelloLength=0 (the default), enabling
+    //     remote memory exhaustion; fixed in 4.1.135.Final / 4.2.15.Final.
     configurations.configureEach {
         resolutionStrategy.eachDependency {
             if (requested.group == "com.fasterxml.jackson.core" && requested.name == "jackson-core") {
@@ -37,8 +44,8 @@ allprojects {
                 because("CVE-2026-2332: pin Jetty to 12.1.7 to fix HTTP/1.1 request smuggling (HIGH)")
             }
             if (requested.group == "io.netty") {
-                useVersion("4.1.133.Final")
-                because("CVE-2026-42583, CVE-2026-33870, CVE-2026-42584, CVE-2026-42587, CVE-2026-33871: pin Netty to 4.1.133.Final")
+                useVersion("4.1.135.Final")
+                because("CVE-2026-42583, CVE-2026-33870, CVE-2026-42584, CVE-2026-42587, CVE-2026-33871, CVE-2026-44249, CVE-2026-45416: pin Netty to 4.1.135.Final")
             }
         }
     }
