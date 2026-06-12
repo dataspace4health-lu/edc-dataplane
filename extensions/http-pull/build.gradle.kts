@@ -3,7 +3,12 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":extensions:s3"))
+    
+    implementation(libs.edc.aws.s3.core)
+    implementation(libs.edc.data.plane.aws.s3)
     implementation(libs.edc.data.plane.spi)
+    implementation(libs.edc.transfer.spi)
     implementation(libs.edc.vault.hashicorp)
     implementation(libs.edc.web.spi)
     implementation(libs.edc.api.observability)

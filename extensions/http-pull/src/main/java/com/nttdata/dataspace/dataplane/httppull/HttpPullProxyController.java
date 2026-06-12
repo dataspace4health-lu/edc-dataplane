@@ -12,6 +12,7 @@ import jakarta.ws.rs.core.Response;
 import org.eclipse.edc.connector.dataplane.spi.iam.DataPlaneAuthorizationService;
 import org.eclipse.edc.spi.constants.CoreConstants;
 import org.eclipse.edc.spi.monitor.Monitor;
+import com.nttdata.dataspace.dataplane.s3.S3ObjectDownloadService;
 
 import java.io.IOException;
 import java.net.URI;
@@ -30,15 +31,18 @@ public class HttpPullProxyController {
     private final BackendAuthResolver authResolver;
     private final Monitor monitor;
     private final HttpClient httpClient;
+    private final S3ObjectDownloadService s3ObjectDownloadService;
 
     public HttpPullProxyController(DataPlaneAuthorizationService authorizationService,
                                    BackendAuthResolver authResolver,
                                    Monitor monitor,
-                                   HttpClient httpClient) {
+                                   HttpClient httpClient,
+                                   S3ObjectDownloadService s3ObjectDownloadService) {
         this.authorizationService = authorizationService;
         this.authResolver = authResolver;
         this.monitor = monitor;
         this.httpClient = httpClient;
+        this.s3ObjectDownloadService = s3ObjectDownloadService;
     }
 
     /**
@@ -69,6 +73,21 @@ public class HttpPullProxyController {
 
         var sourceDataAddress = authorization.getContent();
         monitor.debug("HTTP Pull: resolving source data address type=%s".formatted(sourceDataAddress.getType()));
+        var rawRequestPath = requestContext.getUriInfo() != null ? requestContext.getUriInfo().getPath() : null;
+        var sanitizedRequestPath = sanitizePath(rawRequestPath);
+
+        if (HttpPullExtensionConstants.S3_DATA_TYPE.equals(sourceDataAddress.getType())) {
+            if (!sanitizedRequestPath.isEmpty()) {
+                monitor.warning("S3 pull request rejected: path suffixes are not supported for single-object downloads");
+                return Response.status(Response.Status.BAD_REQUEST)
+                        .entity("{\"error\": \"S3 pull download does not support additional path segments\"}")
+                        .type(MediaType.APPLICATION_JSON)
+                        .build();
+            }
+
+            return s3ObjectDownloadService.download(sourceDataAddress);
+        }
+
         var baseUrl = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "baseUrl");
 
         if (baseUrl == null || baseUrl.isBlank()) {
@@ -80,7 +99,6 @@ public class HttpPullProxyController {
         }
 
         var dataAddressPath = sourceDataAddress.getStringProperty(CoreConstants.EDC_NAMESPACE + "path");
-        var sanitizedRequestPath = sanitizePath(requestContext.getUriInfo().getPath());
         var combinedPath = buildCombinedPath(dataAddressPath, sanitizedRequestPath);
         var targetUrl = buildTargetUrl(baseUrl, combinedPath);
 

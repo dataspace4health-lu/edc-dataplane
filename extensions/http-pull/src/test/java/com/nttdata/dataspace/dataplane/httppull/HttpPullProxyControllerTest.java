@@ -40,6 +40,9 @@ import java.net.http.HttpResponse;
 import java.util.Collections;
 import java.util.Optional;
 
+import com.nttdata.dataspace.dataplane.s3.S3ObjectDownloadService;
+
+import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstants.S3_DATA_TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -72,6 +75,9 @@ class HttpPullProxyControllerTest {
     private HttpClient httpClient;
 
     @Mock
+    private S3ObjectDownloadService s3ObjectDownloadService;
+
+    @Mock
     private ContainerRequestContext requestContext;
 
     @Mock
@@ -81,7 +87,7 @@ class HttpPullProxyControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new HttpPullProxyController(authorizationService, authResolver, monitor, httpClient);
+        controller = new HttpPullProxyController(authorizationService, authResolver, monitor, httpClient, s3ObjectDownloadService);
         // Default: no auth header resolved (public backend)
         when(authResolver.resolve(any())).thenReturn(Optional.empty());
     }
@@ -153,6 +159,55 @@ class HttpPullProxyControllerTest {
         assertThat(response.getEntity().toString()).contains("Backend service not configured");
         verify(monitor).warning(anyString());
     }
+
+        @Test
+        void proxyGet_withS3DataAddress_shouldDelegateToS3DownloadService() {
+        // Given
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(uriInfo.getPath()).thenReturn("");
+
+        var dataAddress = DataAddress.Builder.newInstance()
+            .type(S3_DATA_TYPE)
+            .property("bucketName", "bucket")
+            .property("region", "us-east-1")
+            .property("objectName", "folder/file.txt")
+            .build();
+        when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
+            .thenReturn(Result.success(dataAddress));
+        when(s3ObjectDownloadService.download(dataAddress)).thenReturn(Response.ok().build());
+
+        // When
+        var response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(s3ObjectDownloadService).download(dataAddress);
+        }
+
+        @Test
+        void proxyGet_withS3DataAddressAndAdditionalPath_shouldReturn400() {
+        // Given
+        when(requestContext.getHeaderString(HttpHeaders.AUTHORIZATION)).thenReturn(VALID_TOKEN);
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(uriInfo.getPath()).thenReturn("extra/path");
+
+        var dataAddress = DataAddress.Builder.newInstance()
+            .type(S3_DATA_TYPE)
+            .property("bucketName", "bucket")
+            .property("region", "us-east-1")
+            .property("objectName", "folder/file.txt")
+            .build();
+        when(authorizationService.authorize(eq(VALID_TOKEN), eq(Collections.emptyMap())))
+            .thenReturn(Result.success(dataAddress));
+
+        // When
+        var response = controller.proxyGet(requestContext);
+
+        // Then
+        assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_REQUEST.getStatusCode());
+        assertThat(response.getEntity().toString()).contains("does not support additional path segments");
+        }
 
     @Test
     void proxyGet_withBlankBaseUrl_shouldReturn500() {
@@ -565,6 +620,28 @@ class HttpPullProxyControllerTest {
         verify(httpClient).send(requestCaptor.capture(), any());
         assertThat(requestCaptor.getValue().uri().toString())
                 .isEqualTo("https://backend.example.com/todos/1");
+    }
+
+    @Test
+    void proxyGet_withDataAddressPathWithTrailingSlash_shouldNormalizePath() throws Exception {
+        // Given: DataAddress path has a trailing slash — covers the endsWith("/") branch
+        setupAuthorizationWithDataAddressAndPath("https://backend.example.com", "todos/");
+        when(uriInfo.getPath()).thenReturn("");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getMethod()).thenReturn("GET");
+        when(requestContext.getEntityStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        setupSuccessfulHttpResponse();
+
+        var requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+
+        // When
+        Response response = controller.proxyGet(requestContext);
+
+        // Then: trailing slash stripped, URL should not end with '/'
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(httpClient).send(requestCaptor.capture(), any());
+        assertThat(requestCaptor.getValue().uri().toString())
+                .isEqualTo("https://backend.example.com/todos");
     }
 
     @Test

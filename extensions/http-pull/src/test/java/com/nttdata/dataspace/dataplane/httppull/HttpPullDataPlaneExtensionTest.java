@@ -10,10 +10,14 @@
 
 package com.nttdata.dataspace.dataplane.httppull;
 
+import org.eclipse.edc.aws.s3.AwsClientProvider;
 import org.eclipse.edc.connector.dataplane.spi.Endpoint;
+import org.eclipse.edc.connector.dataplane.spi.edr.EndpointDataReferenceService;
+import org.eclipse.edc.connector.dataplane.spi.edr.EndpointDataReferenceServiceRegistry;
 import org.eclipse.edc.connector.dataplane.spi.iam.DataPlaneAuthorizationService;
 import org.eclipse.edc.connector.dataplane.spi.iam.PublicEndpointGeneratorService;
 import org.eclipse.edc.spi.monitor.Monitor;
+import org.eclipse.edc.spi.security.Vault;
 import org.eclipse.edc.spi.system.ServiceExtensionContext;
 import org.eclipse.edc.spi.types.domain.DataAddress;
 import org.eclipse.edc.web.spi.WebService;
@@ -37,14 +41,17 @@ import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstant
 import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstants.EXTENSION_NAME;
 import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstants.HTTP_DATA_TYPE;
 import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstants.PUBLIC_API_CONTEXT;
+import static com.nttdata.dataspace.dataplane.httppull.HttpPullExtensionConstants.S3_DATA_TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -65,9 +72,17 @@ class HttpPullDataPlaneExtensionTest {
     private PublicEndpointGeneratorService generatorService;
 
     @Mock
+    private EndpointDataReferenceServiceRegistry endpointDataReferenceServiceRegistry;
+
+    @Mock
     private WebService webService;
 
     @Mock
+    private Vault vault;
+
+    @Mock
+    private AwsClientProvider awsClientProvider;
+
     private DataPlaneAuthorizationService authorizationService;
 
     private HttpPullDataPlaneExtension extension;
@@ -75,12 +90,16 @@ class HttpPullDataPlaneExtensionTest {
     @BeforeEach
     void setUp() throws Exception {
         extension = new HttpPullDataPlaneExtension();
+        authorizationService = mock(DataPlaneAuthorizationService.class, withSettings().extraInterfaces(EndpointDataReferenceService.class));
 
         // Inject mocked dependencies using reflection
         injectField("portMappingRegistry", portMappingRegistry);
         injectField("generatorService", generatorService);
+        injectField("endpointDataReferenceServiceRegistry", endpointDataReferenceServiceRegistry);
         injectField("webService", webService);
         injectField("authorizationService", authorizationService);
+        injectField("vault", vault);
+        injectField("awsClientProvider", awsClientProvider);
 
         // Configure monitor mock
         when(context.getMonitor()).thenReturn(monitor);
@@ -104,6 +123,8 @@ class HttpPullDataPlaneExtensionTest {
         // Then
         verify(portMappingRegistry).register(any(PortMapping.class));
         verify(generatorService).addGeneratorFunction(eq(HTTP_DATA_TYPE), any());
+        verify(generatorService).addGeneratorFunction(eq(S3_DATA_TYPE), any());
+        verify(endpointDataReferenceServiceRegistry).register(eq(S3_DATA_TYPE), eq((EndpointDataReferenceService) authorizationService));
         verify(webService).registerResource(eq(PUBLIC_API_CONTEXT), any(HttpPullProxyController.class));
         verify(monitor).info(anyString());
     }
@@ -142,6 +163,26 @@ class HttpPullDataPlaneExtensionTest {
         verify(generatorService).addGeneratorFunction(eq(HTTP_DATA_TYPE), generatorCaptor.capture());
 
         // Verify the generator function returns the correct endpoint
+        @SuppressWarnings("unchecked")
+        Function<DataAddress, Endpoint> generatorFunction = generatorCaptor.getValue();
+        var endpoint = generatorFunction.apply(mock(DataAddress.class));
+        assertThat(endpoint.endpoint()).isEqualTo(TEST_PUBLIC_ENDPOINT);
+    }
+
+    @Test
+    void testInitializeRegistersS3GeneratorFunction() throws Exception {
+        // Given
+        injectField("proxyPublicEndpoint", TEST_PUBLIC_ENDPOINT);
+        injectConfiguration(DEFAULT_PUBLIC_PORT, DEFAULT_PUBLIC_PATH);
+
+        var generatorCaptor = ArgumentCaptor.forClass(Function.class);
+
+        // When
+        extension.initialize(context);
+
+        // Then
+        verify(generatorService).addGeneratorFunction(eq(S3_DATA_TYPE), generatorCaptor.capture());
+
         @SuppressWarnings("unchecked")
         Function<DataAddress, Endpoint> generatorFunction = generatorCaptor.getValue();
         var endpoint = generatorFunction.apply(mock(DataAddress.class));
@@ -218,6 +259,20 @@ class HttpPullDataPlaneExtensionTest {
         // Then
         verify(webService).registerResource(eq(PUBLIC_API_CONTEXT), controllerCaptor.capture());
         assertThat(controllerCaptor.getValue()).isNotNull();
+    }
+
+    @Test
+    void testInitializeWithNonEndpointDataReferenceServiceThrowsException() throws Exception {
+        // Given – authorizationService does NOT implement EndpointDataReferenceService
+        injectField("proxyPublicEndpoint", TEST_PUBLIC_ENDPOINT);
+        injectConfiguration(DEFAULT_PUBLIC_PORT, DEFAULT_PUBLIC_PATH);
+        // Replace with a plain mock that only implements DataPlaneAuthorizationService
+        injectField("authorizationService", mock(DataPlaneAuthorizationService.class));
+
+        // When & Then
+        assertThatThrownBy(() -> extension.initialize(context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("EndpointDataReferenceService");
     }
 
     @Test

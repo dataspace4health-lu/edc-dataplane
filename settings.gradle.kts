@@ -13,3 +13,4 @@ plugins {
 rootProject.name = "dataplane"
 include("extensions")
 include("extensions:http-pull")
+include("extensions:s3")

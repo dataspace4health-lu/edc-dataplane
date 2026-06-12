@@ -20,6 +20,7 @@ public final class HttpPullExtensionConstants {
 
     // Data type identifier for the HTTP Pull service
     public static final String HTTP_DATA_TYPE = "HttpData";
+    public static final String S3_DATA_TYPE = "AmazonS3";
 
     // Data address auth property keys
     public static final String AUTH_KEY_PROP = "authKey";

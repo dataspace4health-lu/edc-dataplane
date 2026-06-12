@@ -36,6 +36,10 @@ allprojects {
                 useVersion("12.1.7")
                 because("CVE-2026-2332: pin Jetty to 12.1.7 to fix HTTP/1.1 request smuggling (HIGH)")
             }
+            if (requested.group == "io.netty") {
+                useVersion("4.1.133.Final")
+                because("CVE-2026-42583, CVE-2026-33870, CVE-2026-42584, CVE-2026-42587, CVE-2026-33871: pin Netty to 4.1.133.Final")
+            }
         }
     }
 }
@@ -47,6 +51,7 @@ dependencies {
     implementation(libs.edc.connector.core)
 
     implementation(project(":extensions:http-pull"))
+    implementation(project(":extensions:s3"))
 
     implementation(libs.edc.control.api.configuration)
 
@@ -54,14 +59,17 @@ dependencies {
     implementation(libs.edc.data.plane.signaling.api)
     implementation(libs.edc.control.plane.api.client)
     implementation(libs.edc.data.plane.self.registration)
+    implementation(libs.edc.aws.s3.core)
     implementation(libs.edc.data.plane.spi)
     implementation(libs.edc.participant.context.config.core)
+    implementation(libs.edc.transfer.spi)
 
     implementation(libs.edc.token.core)
     implementation(libs.edc.data.plane.core)
     implementation(libs.edc.data.plane.selector.client)
     implementation(libs.edc.api.core)
     implementation(libs.edc.data.plane.http)
+    implementation(libs.edc.data.plane.aws.s3)
     implementation(libs.edc.data.plane.iam)
     implementation(libs.edc.web.spi)
     implementation(libs.edc.http)
@@ -69,6 +77,7 @@ dependencies {
     implementation(libs.edc.vault.hashicorp)
 
     testReportAggregation(project(":extensions:http-pull"))
+    testReportAggregation(project(":extensions:s3"))
 }
 
 application {
