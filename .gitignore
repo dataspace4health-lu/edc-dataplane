@@ -5,3 +5,6 @@
 # Ignore Gradle build output directory
 build
 **/bin
+
+# Local developer settings - not for version control
+gradle.properties
