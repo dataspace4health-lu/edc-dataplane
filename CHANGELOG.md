@@ -4,7 +4,15 @@ All notable changes to this project are documented here. Dates are approximate b
 
 ---
 
-## [Unreleased] — branch `task-1130`
+## [Unreleased]
+
+### Security
+- Pinned `com.fasterxml.jackson.core:jackson-databind` to `2.21.4` — fixes CVE-2026-54512 (HIGH): `PolymorphicTypeValidator` allow-list bypassed via generic type parameters in the type ID (e.g. `ArrayList<EvilClass>` passes PTV check for `ArrayList`; nested type arguments are never validated). Affects 2.10.0–2.21.3; fixed in 2.18.8, **2.21.4**, 3.1.4.
+- Pinned `com.fasterxml.jackson.core:jackson-databind` to `2.21.4` — fixes CVE-2026-54513 (HIGH): `BasicPolymorphicTypeValidator.Builder.allowIfSubTypeIsArray()` allowlists any array type based solely on `clazz.isArray()` without validating the component type, allowing `EvilType[]` to bypass an explicit allow-list. Affects 2.10.0–2.21.3; fixed in 2.18.8, **2.21.4**, 3.1.4.
+
+---
+
+## [task-1130] — Memory Bank & Documentation
 
 ### Added
 - Axet rules (`.axetrules/`) and Memory Bank (`memory-bank/`) for AI-assisted development context.
