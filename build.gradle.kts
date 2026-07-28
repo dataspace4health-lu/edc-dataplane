@@ -17,9 +17,11 @@ allprojects {
         }
     }
 
-    // Pin jackson-core to 2.21.1 to fix GHSA-72hv-8253-57qq (Number Length Constraint
-    // Bypass in Async Parser, published 2026-02-26). EDC BOM 0.15.1 resolves 2.20.1 which is
-    // in the affected range 2.19.0-2.21.0; patched version is 2.21.1.
+    // Pin jackson-core to 2.21.4 to fix:
+    //   GHSA-72hv-8253-57qq: Number Length Constraint Bypass in Async Parser (2026-02-26).
+    //     EDC BOM 0.15.1 resolves 2.20.1 which is in the affected range 2.19.0-2.21.0.
+    //   GHSA-r7wm-3cxj-wff9: async parser / ByteArrayFeeder bug (HIGH).
+    //     Affected range includes 2.21.1; fixed in 2.18.8, 2.21.4, 2.22.1.
     //
     // Pin jackson-databind to 2.21.4 to fix two HIGH CVEs:
     //   CVE-2026-54512: PolymorphicTypeValidator (PTV) allow-list bypassed via generic type
@@ -30,33 +32,35 @@ allprojects {
     //     allowing EvilType[] to bypass an explicit allow-list.
     //     Affects 2.10.0-2.21.3; fixed in 2.18.8, 2.21.4, 3.1.4.
     //
-    // Pin Eclipse Jetty to 12.1.7 to fix CVE-2026-2332 (HIGH) — HTTP/1.1 request smuggling
-    // via malformed chunk extensions. Affects 12.1.6 and earlier in the 12.1.x line; fixed in
-    // 12.1.7.
+    // Pin Eclipse Jetty to 12.1.10 to fix multiple Jetty CVEs:
+    //   CVE-2026-1605: GzipHandler JDK Inflater resource leak.
+    //   CVE-2026-2332: HTTP/1.1 request smuggling via malformed chunk extensions.
+    //   CVE-2026-10050: jetty-security HIGH vulnerability; fixed in 12.1.10.
     //
-    // Pin Netty to 4.1.135.Final to fix:
-    //   CVE-2026-44249 (HIGH) — IPv6 subnet filter bypass via incorrect masking in
-    //     IpSubnetFilterRule.compareTo(); fixed in 4.1.135.Final / 4.2.15.Final.
-    //   CVE-2026-45416 (HIGH) — SslClientHelloHandler allocates up to 16 MiB eagerly from a
-    //     client-controlled length field when maxClientHelloLength=0 (the default), enabling
-    //     remote memory exhaustion; fixed in 4.1.135.Final / 4.2.15.Final.
+    // Pin Netty to 4.1.136.Final to fix:
+    //   CVE-2026-44249 (HIGH) — IPv6 subnet filter bypass; fixed in 4.1.135.Final.
+    //   CVE-2026-45416 (HIGH) — SslClientHelloHandler memory exhaustion; fixed in 4.1.135.Final.
+    //   CVE-2026-59901 (HIGH) — Bzip2Decoder infinite loop DoS; fixed in 4.1.136.Final.
+    //   CVE-2026-55831 (HIGH) — SPDY SETTINGS frame heap amplification DoS; fixed in 4.1.136.Final.
+    //   CVE-2026-55833 (HIGH) — SPDY zlib compression amplification; fixed in 4.1.136.Final.
+    //   CVE-2026-56745 (HIGH) — SpdyHttpDecoder native memory leak via RST_STREAM; fixed in 4.1.136.Final.
     configurations.configureEach {
         resolutionStrategy.eachDependency {
             if (requested.group == "com.fasterxml.jackson.core" && requested.name == "jackson-core") {
-                useVersion("2.21.1")
-                because("GHSA-72hv-8253-57qq: pin jackson-core to 2.21.1 (patched)")
+                useVersion("2.21.4")
+                because("GHSA-72hv-8253-57qq and GHSA-r7wm-3cxj-wff9: pin jackson-core to 2.21.4 (patched)")
             }
             if (requested.group == "com.fasterxml.jackson.core" && requested.name == "jackson-databind") {
                 useVersion("2.21.4")
                 because("CVE-2026-54512 and CVE-2026-54513: pin jackson-databind to 2.21.4 (patched)")
             }
             if (requested.group.startsWith("org.eclipse.jetty")) {
-                useVersion("12.1.7")
-                because("CVE-2026-2332: pin Jetty to 12.1.7 to fix HTTP/1.1 request smuggling (HIGH)")
+                useVersion("12.1.10")
+                because("CVE-2026-1605, CVE-2026-2332 and CVE-2026-10050: pin Jetty to 12.1.10 (patched)")
             }
             if (requested.group == "io.netty") {
-                useVersion("4.1.135.Final")
-                because("CVE-2026-42583, CVE-2026-33870, CVE-2026-42584, CVE-2026-42587, CVE-2026-33871, CVE-2026-44249, CVE-2026-45416: pin Netty to 4.1.135.Final")
+                useVersion("4.1.136.Final")
+                because("CVE-2026-44249, CVE-2026-45416, CVE-2026-59901, CVE-2026-55831, CVE-2026-55833, CVE-2026-56745: pin Netty to 4.1.136.Final")
             }
         }
     }
